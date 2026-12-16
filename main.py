@@ -7507,39 +7507,47 @@ def _group_preview(user: Any, text: str, image: str | None) -> str:
 
 
 async def _fanout_group(user: Any, saved: dict[str, Any], recipients: list[int], group_name: str, extra: dict | None = None) -> None:
-    uid = int(user["id"])
-    gid = int(saved.get("groupId") or 0)
-    payload = dict(saved)
-    if extra:
-        payload.update(extra)
-    ts = float(payload.get("ts") or time_mod.time())
-    preview = _group_preview(user, str(payload.get("text") or ""), payload.get("image"))
-    for mid in recipients:
-        mid = int(mid)
-        if mid == uid:
-            continue
-        await chat_hub.send_to_user(mid, {"type": "chat_message", "message": payload})
-        notif = db.create_notification(
-            user_id=mid,
-            kind="chat",
-            title=group_name or "Grupo",
-            body=preview,
-            data={
-                "app": "chat",
-                "peerEmail": f"group:{gid}",
-                "peerName": group_name or "Grupo",
-                "peerAvatar": "👥",
-                "groupId": gid,
-                "messageId": payload.get("id"),
-            },
-            created_at=ts,
-        )
-        await chat_hub.send_to_user(mid, {
-            "type": "notification",
-            "notification": notif,
-            "unread": db.count_unread_notifications(user_id=mid),
-        })
-        _queue_notif_push(mid, notif)
+    """Avisa al resto del grupo. Un fallo de aviso no deshace el mensaje ya guardado."""
+    try:
+        uid = int(user["id"])
+        gid = int((saved or {}).get("groupId") or 0)
+        payload = dict(saved or {})
+        if extra:
+            payload.update(extra)
+        ts = float(payload.get("ts") or time_mod.time())
+        preview = _group_preview(user, str(payload.get("text") or ""), payload.get("image"))
+    except Exception:
+        print("[chat] aviso de grupo incompleto", flush=True)
+        return
+    for mid in recipients or []:
+        try:
+            mid = int(mid)
+            if mid == uid:
+                continue
+            await chat_hub.send_to_user(mid, {"type": "chat_message", "message": payload})
+            notif = db.create_notification(
+                user_id=mid,
+                kind="chat",
+                title=group_name or "Grupo",
+                body=preview,
+                data={
+                    "app": "chat",
+                    "peerEmail": f"group:{gid}",
+                    "peerName": group_name or "Grupo",
+                    "peerAvatar": "👥",
+                    "groupId": gid,
+                    "messageId": payload.get("id"),
+                },
+                created_at=ts,
+            )
+            await chat_hub.send_to_user(mid, {
+                "type": "notification",
+                "notification": notif,
+                "unread": db.count_unread_notifications(user_id=mid),
+            })
+            _queue_notif_push(mid, notif)
+        except Exception:
+            print("[chat] no se pudo avisar a un miembro del grupo", flush=True)
 
 
 @app.get("/api/chat/users")
@@ -7941,6 +7949,8 @@ async def chat_group_create(body: ChatGroupCreateBody, user=Depends(require_user
         made = chat_groups.create_group(int(user["id"]), body.name, member_ids)
     except (ValueError, LookupError, PermissionError) as exc:
         raise _chat_group_http(exc) from exc
+    if not made.get("group"):
+        raise HTTPException(status_code=500, detail="No se pudo crear el grupo. Inténtalo de nuevo.")
     await _fanout_group(user, made["message"], made["recipients"], made["group"]["name"])
     note_activity("chat", user["name"], int(user["id"]))
     return made

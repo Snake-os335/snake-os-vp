@@ -9,6 +9,9 @@ const main = fs.readFileSync(path.join(root, 'main.py'), 'utf8');
 const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 
 assert.ok(js.indexOf('data-dc="new-group"') >= 0, 'botón Nuevo grupo');
+assert.ok(js.indexOf('data-dc="gdraft"') >= 0, 'el formulario de grupo no se recrea en cada recarga');
+assert.ok(js.indexOf('groupPickSig') >= 0, 'la lista de contactos no se borra sola');
+assert.ok(js.indexOf('input[type=checkbox]') >= 0, 'los contactos se marcan con casillas');
 assert.ok(js.indexOf('Nuevo grupo') >= 0, 'texto Nuevo grupo');
 assert.ok(js.indexOf('/api/chat/groups') >= 0, 'crea el grupo por la API');
 assert.ok(js.indexOf('function openGroup') >= 0, 'abre un grupo');

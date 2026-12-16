@@ -3932,6 +3932,7 @@ function handleRealtimePayload(msg) {
     var outgoingReqs = [];
     var threads = [];
     var groupDraft = false;
+    var groupPickSig = '';
     var ginfoOpen = false;
     var peer = null;
     var mode = 'users';
@@ -4574,8 +4575,8 @@ function handleRealtimePayload(msg) {
       listEl.appendChild(f);
     }
     function renderList() {
-      listEl.innerHTML = '';
       if (groupDraft) { paintGroupDraft(); return; }
+      listEl.innerHTML = '';
       var q = filter.toLowerCase();
       var pins = readPins();
       function pinRank(email) { var i = pins.indexOf(String(email || '').toLowerCase()); return i < 0 ? 999 : i; }
@@ -4702,7 +4703,7 @@ function handleRealtimePayload(msg) {
         } catch (eReq) {}
         if (mode === 'users') renderList();
       } catch (e) {
-        listEl.innerHTML = '<div class="dc-empty">Error al cargar perfiles</div>';
+        if (!groupDraft) listEl.innerHTML = '<div class="dc-empty">Error al cargar perfiles</div>';
       }
     }
 
@@ -4936,7 +4937,7 @@ function handleRealtimePayload(msg) {
       if (document.getElementById('dc-group-css')) return;
       var st = document.createElement('style');
       st.id = 'dc-group-css';
-      st.textContent = '.dc-group-new,.dc-ginfo{display:flex;flex-direction:column;gap:8px;padding:10px;font-size:.86rem}.dc-group-new input,.dc-ginfo input{width:100%;box-sizing:border-box}.dc-group-pick{display:flex;flex-direction:column;gap:6px;max-height:220px;overflow:auto}.dc-group-pick label,.dc-group-member{display:flex;align-items:center;justify-content:space-between;gap:8px}.dc-group-actions{display:flex;gap:8px;align-items:center}.dc-group-hint{opacity:.8;font-size:.78rem}';
+      st.textContent = '.dc-group-new,.dc-ginfo{display:flex;flex-direction:column;gap:8px;padding:10px;font-size:.86rem}.dc-group-new>input[type=text],.dc-ginfo input[type=text]{width:100%;box-sizing:border-box;margin:0}.dc-group-pick{display:flex;flex-direction:column;gap:6px;max-height:240px;overflow:auto}.dc-group-pick label{display:flex !important;align-items:center;gap:8px;margin:0 !important;font-weight:600;cursor:pointer}.dc-group-member{display:flex;align-items:center;justify-content:space-between;gap:8px}.dc-group-pick input[type=checkbox]{width:18px !important;height:18px !important;min-width:18px !important;max-width:18px !important;flex:0 0 18px !important;margin:0 !important;padding:0 !important;border-radius:4px !important;accent-color:#34d17a}.dc-group-actions{display:flex;flex-direction:row;gap:8px;align-items:center;justify-content:flex-start;flex-wrap:wrap}.dc-group-new button,.dc-ginfo button,.dc-group-actions button{width:max-content !important;max-width:100% !important;flex:0 0 auto !important;margin:0 !important;padding:8px 14px !important;border-radius:999px !important}.dc-group-hint{opacity:.8;font-size:.78rem;margin:0}.dc-group-err{color:#ffb4b4;opacity:1}';
       document.head.appendChild(st);
     }
     function openGroupDraft() {
@@ -4946,32 +4947,94 @@ function handleRealtimePayload(msg) {
     }
     function paintGroupDraft() {
       ensureGroupCss();
-      var box = document.createElement('div');
-      box.className = 'dc-group-new';
-      box.innerHTML = '<b>Nuevo grupo</b><input type="text" maxlength="80" data-dc="gname" placeholder="Nombre del grupo" aria-label="Nombre del grupo"><div class="dc-group-hint">Como en WhatsApp: eliges contactos que ya tienes, todos ven los mismos mensajes con el nombre de quien escribe, y tú eres admin.</div><div class="dc-group-pick" data-dc="gpick"></div><div class="dc-group-actions"><button type="button" data-dc="gcancel">Cancelar</button><button type="button" data-dc="gcreate">Crear grupo</button></div>';
-      var pick = box.querySelector('[data-dc="gpick"]');
-      if (!users.length) pick.textContent = 'Aún no tienes contactos añadidos.';
-      else users.forEach(function (u) {
-        var lab = document.createElement('label');
-        lab.innerHTML = '<input type="checkbox" value="' + esc(u.email) + '"> <span>' + esc(u.name || u.email) + '</span>';
-        pick.appendChild(lab);
-      });
-      box.querySelector('[data-dc="gcancel"]').addEventListener('click', function () { groupDraft = false; renderList(); });
-      box.querySelector('[data-dc="gcreate"]').addEventListener('click', async function () {
-        var name = (box.querySelector('[data-dc="gname"]').value || '').trim();
-        var emails = [];
-        var boxes = pick.querySelectorAll('input[type="checkbox"]:checked');
-        for (var i = 0; i < boxes.length; i++) emails.push(boxes[i].value);
-        if (!name) { alert('Escribe un nombre para el grupo'); return; }
-        if (!emails.length) { alert('Elige al menos un contacto'); return; }
-        try {
-          var data = await apiFn()('/api/chat/groups', { method: 'POST', body: { name: name, members: emails } });
+      var box = listEl.querySelector('[data-dc="gdraft"]');
+      if (!box) {
+        listEl.innerHTML = '';
+        box = document.createElement('div');
+        box.className = 'dc-group-new';
+        box.setAttribute('data-dc', 'gdraft');
+        box.innerHTML = '<b>Nuevo grupo</b><input type="text" maxlength="80" data-dc="gname" placeholder="Nombre del grupo" aria-label="Nombre del grupo"><div class="dc-group-hint">Elige contactos que ya tienes. Todos ven los mismos mensajes y tú eres admin.</div><div class="dc-group-pick" data-dc="gpick"></div><p class="dc-group-hint dc-group-err" data-dc="gerr" hidden></p><div class="dc-group-actions"><button type="button" data-dc="gcancel">Cancelar</button><button type="button" data-dc="gcreate">Crear grupo</button></div>';
+        box.querySelector('[data-dc="gcancel"]').addEventListener('click', function () {
           groupDraft = false;
-          await loadThreads();
-          if (data && data.group) openGroup(data.group);
-        } catch (err) { alert((err && err.message) || 'No se pudo crear el grupo'); }
+          groupPickSig = '';
+          renderList();
+        });
+        box.querySelector('[data-dc="gname"]').addEventListener('keydown', function (ev) {
+          if (ev.key !== 'Enter') return;
+          ev.preventDefault();
+          var btn = box.querySelector('[data-dc="gcreate"]');
+          if (btn && !btn.disabled) btn.click();
+        });
+        box.querySelector('[data-dc="gcreate"]').addEventListener('click', async function () {
+          var nameEl = box.querySelector('[data-dc="gname"]');
+          var errEl = box.querySelector('[data-dc="gerr"]');
+          var go = box.querySelector('[data-dc="gcreate"]');
+          var name = (nameEl && nameEl.value || '').trim();
+          var emails = [];
+          var boxes = box.querySelectorAll('[data-dc="gpick"] input[type="checkbox"]:checked');
+          for (var i = 0; i < boxes.length; i++) if (boxes[i].value) emails.push(boxes[i].value);
+          function showErr(msg) {
+            if (!errEl) return;
+            errEl.hidden = false;
+            errEl.textContent = msg;
+          }
+          if (errEl) { errEl.hidden = true; errEl.textContent = ''; }
+          if (!name) { showErr('Escribe un nombre para el grupo'); if (nameEl) nameEl.focus(); return; }
+          if (!emails.length) { showErr('Elige al menos un contacto'); return; }
+          if (go) go.disabled = true;
+          try {
+            var data = await apiFn()('/api/chat/groups', { method: 'POST', body: { name: name, members: emails } });
+            groupDraft = false;
+            groupPickSig = '';
+            await loadThreads();
+            if (data && data.group) openGroup(data.group);
+          } catch (err) {
+            showErr((err && err.message) || 'No se pudo crear el grupo');
+            if (go) go.disabled = false;
+          }
+        });
+        listEl.appendChild(box);
+        groupPickSig = '';
+      }
+      var sig = (filter || '') + '\n' + users.map(function (u) {
+        return String(u && u.id || '') + '|' + String(u && u.email || '') + '|' + String(u && u.name || '');
+      }).join('\n');
+      if (sig === groupPickSig) return;
+      groupPickSig = sig;
+      var pick = box.querySelector('[data-dc="gpick"]');
+      if (!pick) return;
+      var prev = {};
+      pick.querySelectorAll('input[type="checkbox"]').forEach(function (el) {
+        if (el.checked && el.value) prev[String(el.value).toLowerCase()] = true;
       });
-      listEl.appendChild(box);
+      pick.innerHTML = '';
+      var q = (filter || '').toLowerCase();
+      var shown = 0;
+      users.forEach(function (u) {
+        if (!u) return;
+        var email = String(u.email || '').trim();
+        if (!email) return;
+        var label = String(u.name || email);
+        var keep = !!prev[email.toLowerCase()];
+        if (q && !keep && label.toLowerCase().indexOf(q) < 0 && email.toLowerCase().indexOf(q) < 0) return;
+        var lab = document.createElement('label');
+        var input = document.createElement('input');
+        input.type = 'checkbox';
+        input.value = email;
+        input.checked = keep;
+        var span = document.createElement('span');
+        span.textContent = label;
+        lab.appendChild(input);
+        lab.appendChild(span);
+        pick.appendChild(lab);
+        shown++;
+      });
+      if (!shown) {
+        var empty = document.createElement('div');
+        empty.className = 'dc-group-hint';
+        empty.textContent = users.length ? 'Ningún contacto coincide con la búsqueda.' : 'Aún no tienes contactos añadidos.';
+        pick.appendChild(empty);
+      }
     }
     function memberLine() {
       if (!peer) return '';
@@ -5069,8 +5132,16 @@ function handleRealtimePayload(msg) {
           hint.textContent = 'Añadir contactos';
           add.appendChild(hint);
           candidates.forEach(function (u) {
+            var email = String(u.email || '').trim();
+            if (!email) return;
             var lab = document.createElement('label');
-            lab.innerHTML = '<input type="checkbox" value="' + esc(u.email) + '"> <span>' + esc(u.name || u.email) + '</span>';
+            var input = document.createElement('input');
+            input.type = 'checkbox';
+            input.value = email;
+            var span = document.createElement('span');
+            span.textContent = u.name || email;
+            lab.appendChild(input);
+            lab.appendChild(span);
             add.appendChild(lab);
           });
           var go = document.createElement('button');
