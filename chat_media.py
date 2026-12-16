@@ -25,6 +25,14 @@ CHAT_VIDEO_RESERVE = 20 * 1024 ** 3  # deja siempre 20 GB libres en el disco
 STALE_UPLOAD_S = 24 * 3600
 _ID_RE = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
 _EXT = {"video/mp4": "mp4", "video/webm": "webm", "video/quicktime": "mov", "video/x-matroska": "mkv", "video/3gpp": "3gp", "video/ogg": "ogv"}
+# Cualquier audio: el tipo real (audio/…) se acepta tal cual; esto cubre el nombre sin tipo.
+_AUDIO_BY_EXT = {
+    "mp3": "audio/mpeg", "mpga": "audio/mpeg", "wav": "audio/wav", "wave": "audio/wav",
+    "ogg": "audio/ogg", "oga": "audio/ogg", "opus": "audio/opus", "m4a": "audio/mp4",
+    "aac": "audio/aac", "flac": "audio/flac", "wma": "audio/x-ms-wma", "aiff": "audio/aiff",
+    "aif": "audio/aiff", "caf": "audio/x-caf", "webm": "audio/webm", "weba": "audio/webm",
+    "mid": "audio/midi", "midi": "audio/midi", "amr": "audio/amr",
+}
 
 
 def _ensure(conn: sqlite3.Connection) -> None:
@@ -49,6 +57,9 @@ def _ensure(conn: sqlite3.Connection) -> None:
         );
         """
     )
+    cols = {row[1] for row in conn.execute("PRAGMA table_info(chat_video_uploads)").fetchall()}
+    if "group_id" not in cols:
+        conn.execute("ALTER TABLE chat_video_uploads ADD COLUMN group_id INTEGER NOT NULL DEFAULT 0")
 
 
 def init() -> None:
@@ -76,14 +87,16 @@ def cleanup_stale() -> None:
 
 
 def _clean_mime(mime: str, name: str) -> str:
-    m = (mime or "").strip().lower()
-    if m.startswith("video/") and len(m) < 60:
+    m = (mime or "").strip().lower().split(";", 1)[0].strip()
+    if (m.startswith("video/") or m.startswith("audio/")) and 5 < len(m) < 80 and " " not in m:
         return m
     ext = Path(name or "").suffix.lower().lstrip(".")
     for k, v in _EXT.items():
-        if v == ext:
+        if v == ext and not (ext == "webm" and m.startswith("audio/")):
             return k
-    raise ValueError("notvideo")
+    if ext in _AUDIO_BY_EXT:
+        return _AUDIO_BY_EXT[ext]
+    raise ValueError("notmedia")
 
 
 def free_bytes() -> int:
@@ -91,8 +104,8 @@ def free_bytes() -> int:
     return int(shutil.disk_usage(VIDEO_DIR).free)
 
 
-def start(from_id: int, to_id: int, name: str, mime: str, size: int) -> dict[str, Any]:
-    name = (os.path.basename(str(name or "video")).strip() or "video")[:160]
+def start(from_id: int, to_id: int, name: str, mime: str, size: int, group_id: int | None = None) -> dict[str, Any]:
+    name = (os.path.basename(str(name or "archivo")).strip() or "archivo")[:160]
     mime = _clean_mime(mime, name)
     size = int(size)
     if size <= 0:
@@ -106,8 +119,8 @@ def start(from_id: int, to_id: int, name: str, mime: str, size: int) -> dict[str
     with db.get_conn() as conn:
         _ensure(conn)
         conn.execute(
-            "INSERT INTO chat_video_uploads (id, from_user_id, to_user_id, name, mime, size, received, created_at) VALUES (?,?,?,?,?,?,0,?)",
-            (uid, int(from_id), int(to_id), name, mime, size, time.time()),
+            "INSERT INTO chat_video_uploads (id, from_user_id, to_user_id, name, mime, size, received, created_at, group_id) VALUES (?,?,?,?,?,?,0,?,?)",
+            (uid, int(from_id), int(to_id), name, mime, size, time.time(), int(group_id or 0)),
         )
     return {"uploadId": uid, "chunk": CHUNK_MAX}
 
@@ -155,8 +168,13 @@ def take_finished(upload_id: str, user_id: int) -> dict[str, Any]:
             raise ValueError("incomplete")
         part.replace(VIDEO_DIR / f"{upload_id}.bin")
         conn.execute("DELETE FROM chat_video_uploads WHERE id = ?", (upload_id,))
+        group_id = 0
+        try:
+            group_id = int(row["group_id"] or 0)
+        except (KeyError, IndexError, TypeError, ValueError):
+            group_id = 0
         return {"fileId": upload_id, "from": int(row["from_user_id"]), "to": int(row["to_user_id"]),
-                "name": row["name"], "mime": row["mime"], "size": int(row["size"])}
+                "name": row["name"], "mime": row["mime"], "size": int(row["size"]), "group": group_id}
 
 
 def cancel(upload_id: str, user_id: int) -> None:
@@ -206,4 +224,10 @@ def decorate(messages: list[dict[str, Any]]) -> None:
     for m in messages:
         r = vm.get(int(m["id"]))
         if r:
-            m["video"] = {"url": f"/api/chat/video/{int(m['id'])}", "name": r["name"], "mime": r["mime"], "size": int(r["size"])}
+            mime = str(r["mime"] or "")
+            entry = {"url": f"/api/chat/video/{int(m['id'])}", "name": r["name"], "mime": mime, "size": int(r["size"])}
+            if mime.startswith("audio/"):
+                entry["voice"] = str(r["name"] or "").lower().startswith("voice-")
+                m["audio"] = entry
+            else:
+                m["video"] = entry

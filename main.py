@@ -35,6 +35,7 @@ import db
 import dog_phone
 import added_accounts
 import chat_extras
+import chat_groups
 import chat_media
 import store_extras
 import calendar_extras
@@ -7459,14 +7460,86 @@ async def _loc_end_if_offline(uid: int, user_row: Any) -> None:
 
 
 class ChatSendBody(BaseModel):
-    to: str = Field(..., min_length=1, description="Recipient email")
+    to: str = Field(default="", max_length=200, description="Recipient email")
     text: str = Field(default="", max_length=2000)
     image: str | None = Field(default=None, max_length=1_700_000)
     replyTo: int | None = Field(default=None)
+    groupId: int | None = Field(default=None)
 
 
 class ChatReactBody(BaseModel):
     emoji: str = Field(..., min_length=1, max_length=16)
+
+
+def _chat_group_http(exc: Exception) -> HTTPException:
+    if isinstance(exc, LookupError):
+        return HTTPException(status_code=404, detail="No estás en este grupo")
+    if isinstance(exc, PermissionError):
+        code = str(exc)
+        if code == "kids-off":
+            return HTTPException(status_code=403, detail="Snake OS Kids: el chat está desactivado")
+        if code == "kids":
+            return HTTPException(status_code=403, detail="Snake OS Kids: solo puedes escribir a los contactos que ha aprobado un adulto")
+        return HTTPException(status_code=403, detail="Solo un admin del grupo puede hacer eso")
+    code = str(exc)
+    if code == "name":
+        return HTTPException(status_code=400, detail="Escribe un nombre para el grupo (máximo 80 caracteres)")
+    if code == "members":
+        return HTTPException(status_code=400, detail="Elige al menos un contacto que ya hayas añadido")
+    if code == "notcontact":
+        return HTTPException(status_code=403, detail="Solo puedes añadir cuentas que ya tienes en el chat")
+    if code == "full":
+        return HTTPException(status_code=400, detail="El grupo está lleno (máximo 50 personas)")
+    if code == "empty":
+        return HTTPException(status_code=400, detail="Mensaje vacío")
+    return HTTPException(status_code=400, detail="No se pudo actualizar el grupo")
+
+
+def _group_preview(user: Any, text: str, image: str | None) -> str:
+    if image and (text or "").strip() in ("", "📷 Foto"):
+        return "📷 Foto"
+    raw = (text or "").strip()
+    if raw.startswith("👥") or raw.startswith("🎤") or raw.startswith("🎬"):
+        return raw if len(raw) <= 140 else (raw[:137] + "…")
+    who = str(user.get("name") or "Alguien")
+    body = raw if len(raw) <= 110 else (raw[:107] + "…")
+    return f"{who}: {body}"
+
+
+async def _fanout_group(user: Any, saved: dict[str, Any], recipients: list[int], group_name: str, extra: dict | None = None) -> None:
+    uid = int(user["id"])
+    gid = int(saved.get("groupId") or 0)
+    payload = dict(saved)
+    if extra:
+        payload.update(extra)
+    ts = float(payload.get("ts") or time_mod.time())
+    preview = _group_preview(user, str(payload.get("text") or ""), payload.get("image"))
+    for mid in recipients:
+        mid = int(mid)
+        if mid == uid:
+            continue
+        await chat_hub.send_to_user(mid, {"type": "chat_message", "message": payload})
+        notif = db.create_notification(
+            user_id=mid,
+            kind="chat",
+            title=group_name or "Grupo",
+            body=preview,
+            data={
+                "app": "chat",
+                "peerEmail": f"group:{gid}",
+                "peerName": group_name or "Grupo",
+                "peerAvatar": "👥",
+                "groupId": gid,
+                "messageId": payload.get("id"),
+            },
+            created_at=ts,
+        )
+        await chat_hub.send_to_user(mid, {
+            "type": "notification",
+            "notification": notif,
+            "unread": db.count_unread_notifications(user_id=mid),
+        })
+        _queue_notif_push(mid, notif)
 
 
 @app.get("/api/chat/users")
@@ -7482,6 +7555,11 @@ def chat_threads(user=Depends(require_user)):
     uid = int(user["id"])
     added_ids = {int(row["id"]) for row in added_accounts.list_for(uid)}
     threads = [item for item in db.list_chat_threads(user_id=uid) if int(((item.get("peer") or {}).get("id") or 0)) in added_ids]
+    try:
+        threads.extend(chat_groups.threads_for(uid))
+    except Exception:
+        pass
+    threads.sort(key=lambda item: float(((item.get("lastMessage") or {}).get("ts") or 0)), reverse=True)
     return {"threads": threads}
 
 
@@ -7540,6 +7618,19 @@ async def chat_send(body: ChatSendBody, user=Depends(require_user)):
         raise HTTPException(status_code=400, detail="Mensaje vacío")
     if not text:
         text = "📷 Foto"
+    if body.groupId:
+        try:
+            sent = chat_groups.post_message(int(body.groupId), int(user["id"]), text, image)
+        except (ValueError, LookupError, PermissionError) as exc:
+            raise _chat_group_http(exc) from exc
+        try:
+            chat_groups.decorate([sent["message"]])
+        except Exception:
+            pass
+        if not sent.get("deduped"):
+            await _fanout_group(user, sent["message"], sent["recipients"], sent.get("groupName") or "Grupo")
+            note_activity("chat", user["name"], int(user["id"]))
+        return {"message": sent["message"], "notificationId": None, "deduped": bool(sent.get("deduped"))}
     peer = db.get_user_by_email(to_email)
     if not peer:
         raise HTTPException(status_code=404, detail="Usuario no encontrado")
@@ -7623,7 +7714,8 @@ async def chat_send(body: ChatSendBody, user=Depends(require_user)):
 
 # ── Doganiero Chat: vídeos de cualquier tamaño (subida por trozos, ver chat_media.py) ──
 class ChatVideoStartBody(BaseModel):
-    to: str = Field(..., min_length=3, max_length=200)
+    to: str = Field(default="", max_length=200)
+    groupId: int | None = Field(default=None)
     name: str = Field(default="video", max_length=300)
     type: str = Field(default="", max_length=80)
     size: int = Field(..., ge=1)
@@ -7635,8 +7727,9 @@ class ChatVideoFinishBody(BaseModel):
 
 
 _CHAT_VIDEO_ERR = {
-    "notvideo": (400, "Solo se pueden enviar vídeos"),
-    "empty": (400, "El vídeo está vacío"),
+    "notvideo": (400, "Solo se pueden enviar vídeos o archivos de audio"),
+    "notmedia": (400, "Solo se pueden enviar vídeos o archivos de audio"),
+    "empty": (400, "El archivo está vacío"),
     "nospace": (507, "No queda espacio en el servidor para este vídeo"),
     "chunk": (413, "Trozo demasiado grande"),
     "toolong": (400, "El vídeo es más grande de lo anunciado"),
@@ -7670,8 +7763,21 @@ def _chat_peer_for_send(user: Any, to_email: str) -> Any:
 
 @app.post("/api/chat/video/start")
 def chat_video_start(body: ChatVideoStartBody, user=Depends(require_user)):
-    peer = _chat_peer_for_send(user, body.to)
     doga_hub.check_quota(int(user["id"]), int(body.size or 0))
+    if body.groupId:
+        try:
+            chat_groups._guard_kids(int(user["id"]))
+        except PermissionError as exc:
+            raise _chat_group_http(exc) from exc
+        if not chat_groups.is_member(int(body.groupId), int(user["id"])):
+            raise HTTPException(status_code=403, detail="No estás en este grupo")
+        try:
+            return chat_media.start(int(user["id"]), 0, body.name, body.type, body.size, group_id=int(body.groupId))
+        except (ValueError, LookupError) as exc:
+            raise _chat_video_http(exc) from exc
+    if not (body.to or "").strip():
+        raise HTTPException(status_code=400, detail="Falta el destinatario")
+    peer = _chat_peer_for_send(user, body.to)
     try:
         return chat_media.start(int(user["id"]), int(peer["id"]), body.name, body.type, body.size)
     except (ValueError, LookupError) as exc:
@@ -7705,10 +7811,41 @@ async def chat_video_finish(upload_id: str, body: ChatVideoFinishBody, user=Depe
         info = chat_media.take_finished(upload_id, uid)
     except (ValueError, LookupError) as exc:
         raise _chat_video_http(exc) from exc
+    mime = str(info.get("mime") or "")
+    is_audio = mime.startswith("audio/")
+    voice = is_audio and str(info.get("name") or "").lower().startswith("voice-")
+    fallback = "🎤 Mensaje de voz" if voice else ("🎤 Audio" if is_audio else "🎬 Vídeo")
+    text = (body.text or "").strip() or fallback
+    gid = int(info.get("group") or 0)
+    if gid:
+        if not chat_groups.is_member(gid, uid):
+            try:
+                (chat_media.VIDEO_DIR / f"{info['fileId']}.bin").unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise HTTPException(status_code=403, detail="No estás en este grupo")
+        try:
+            sent = chat_groups.post_message(gid, uid, text, None)
+        except (ValueError, LookupError, PermissionError) as exc:
+            raise _chat_group_http(exc) from exc
+        saved = sent["message"]
+        if sent.get("deduped"):
+            try:
+                (chat_media.VIDEO_DIR / f"{info['fileId']}.bin").unlink(missing_ok=True)
+            except OSError:
+                pass
+        else:
+            chat_groups.link_file(int(saved["id"]), info)
+            try:
+                chat_groups.decorate([saved])
+            except Exception:
+                pass
+            await _fanout_group(user, saved, sent["recipients"], sent.get("groupName") or "Grupo")
+            note_activity("chat", user["name"], uid)
+        return {"message": saved, "notificationId": None, "deduped": bool(sent.get("deduped"))}
     peer_id = int(info["to"])
     if not added_accounts.has(uid, peer_id):
         raise HTTPException(status_code=403, detail="Solo puedes chatear con cuentas que has añadido.")
-    text = (body.text or "").strip() or "🎬 Vídeo"
     ts = time_mod.time()
     saved = db.save_chat_message(from_user_id=uid, to_user_id=peer_id, text=text, created_at=ts, image=None)
     chat_media.link(int(saved["id"]), info)
@@ -7725,7 +7862,7 @@ async def chat_video_finish(upload_id: str, body: ChatVideoFinishBody, user=Depe
         user_id=peer_id,
         kind="chat",
         title=(f"{user['avatar']} {user['name']}" if (user['avatar'] and not db._is_image_avatar_str(str(user['avatar']))) else str(user['name'])),
-        body="🎬 Vídeo" if text == "🎬 Vídeo" else ("🎬 " + (text if len(text) <= 117 else text[:116] + "…")),
+        body=fallback if text == fallback else (("🎤 " if is_audio else "🎬 ") + (text if len(text) <= 117 else text[:116] + "…")),
         data={"app": "chat", "peerEmail": user["email"], "peerName": user["name"], "peerAvatar": user["avatar"], "peerId": uid, "messageId": saved["id"]},
         created_at=ts,
     )
@@ -7771,6 +7908,146 @@ def chat_video_get(message_id: int, request: Request, user=Depends(require_user)
     if status == 206:
         headers["Content-Range"] = f"bytes {start}-{end}/{size}"
     return StreamingResponse(_iter(), status_code=status, media_type=v["mime"], headers=headers)
+
+
+class ChatGroupCreateBody(BaseModel):
+    name: str = Field(default="", max_length=80)
+    members: list[str] = Field(default_factory=list)
+
+
+class ChatGroupNameBody(BaseModel):
+    name: str = Field(default="", max_length=80)
+
+
+class ChatGroupMembersBody(BaseModel):
+    members: list[str] = Field(default_factory=list)
+
+
+class ChatGroupTextBody(BaseModel):
+    text: str = Field(default="", max_length=2000)
+
+
+def _group_or_404(group_id: int, user_id: int) -> dict[str, Any]:
+    group = chat_groups.get_group(int(group_id), int(user_id))
+    if not group:
+        raise HTTPException(status_code=404, detail="No estás en este grupo")
+    return group
+
+
+@app.post("/api/chat/groups")
+async def chat_group_create(body: ChatGroupCreateBody, user=Depends(require_user)):
+    try:
+        member_ids = chat_groups.resolve_contacts(int(user["id"]), body.members)
+        made = chat_groups.create_group(int(user["id"]), body.name, member_ids)
+    except (ValueError, LookupError, PermissionError) as exc:
+        raise _chat_group_http(exc) from exc
+    await _fanout_group(user, made["message"], made["recipients"], made["group"]["name"])
+    note_activity("chat", user["name"], int(user["id"]))
+    return made
+
+
+@app.get("/api/chat/groups/{group_id}")
+def chat_group_get(group_id: int, user=Depends(require_user)):
+    return {"group": _group_or_404(group_id, int(user["id"]))}
+
+
+@app.patch("/api/chat/groups/{group_id}")
+async def chat_group_rename(group_id: int, body: ChatGroupNameBody, user=Depends(require_user)):
+    try:
+        renamed = chat_groups.rename_group(int(group_id), int(user["id"]), body.name)
+    except (ValueError, LookupError, PermissionError) as exc:
+        raise _chat_group_http(exc) from exc
+    await _fanout_group(user, renamed["message"], renamed["recipients"], renamed["group"]["name"])
+    return renamed
+
+
+@app.post("/api/chat/groups/{group_id}/members")
+async def chat_group_add(group_id: int, body: ChatGroupMembersBody, user=Depends(require_user)):
+    try:
+        member_ids = chat_groups.resolve_contacts(int(user["id"]), body.members)
+        added = chat_groups.add_members(int(group_id), int(user["id"]), member_ids)
+    except (ValueError, LookupError, PermissionError) as exc:
+        raise _chat_group_http(exc) from exc
+    await _fanout_group(user, added["message"], added["recipients"], added["group"]["name"])
+    return added
+
+
+@app.delete("/api/chat/groups/{group_id}/members/{member_id}")
+async def chat_group_remove(group_id: int, member_id: int, user=Depends(require_user)):
+    try:
+        result = chat_groups.remove_member(int(group_id), int(user["id"]), int(member_id))
+    except (ValueError, LookupError, PermissionError) as exc:
+        raise _chat_group_http(exc) from exc
+    extra = {}
+    if result.get("kicked"):
+        extra["kicked"] = int(result["kicked"])
+    if result.get("left"):
+        extra["left"] = True
+    await _fanout_group(user, result["message"], result["recipients"], (result.get("group") or {}).get("name") or "Grupo", extra or None)
+    return result
+
+
+@app.get("/api/chat/groups/{group_id}/messages")
+def chat_group_messages(group_id: int, user=Depends(require_user)):
+    group = _group_or_404(group_id, int(user["id"]))
+    try:
+        msgs = chat_groups.list_messages(int(group_id), int(user["id"]), limit=120)
+    except LookupError as exc:
+        raise _chat_group_http(exc) from exc
+    db.mark_chat_notifications_read_for_peer(user_id=int(user["id"]), peer_email=f"group:{int(group_id)}")
+    return {"messages": msgs, "group": group}
+
+
+@app.post("/api/chat/groups/{group_id}/messages")
+async def chat_group_send(group_id: int, body: ChatGroupTextBody, user=Depends(require_user)):
+    text = (body.text or "").strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="Mensaje vacío")
+    try:
+        sent = chat_groups.post_message(int(group_id), int(user["id"]), text, None)
+    except (ValueError, LookupError, PermissionError) as exc:
+        raise _chat_group_http(exc) from exc
+    if not sent.get("deduped"):
+        await _fanout_group(user, sent["message"], sent["recipients"], sent.get("groupName") or "Grupo")
+        note_activity("chat", user["name"], int(user["id"]))
+    return {"message": sent["message"], "deduped": bool(sent.get("deduped"))}
+
+
+@app.get("/api/chat/groups/file/{message_id}")
+def chat_group_file(message_id: int, request: Request, user=Depends(require_user)):
+    v = chat_groups.file_for(int(message_id), int(user["id"]))
+    if not v:
+        raise HTTPException(status_code=404, detail="Archivo no encontrado")
+    size = int(v["path"].stat().st_size)
+    start, end = 0, size - 1
+    rng = request.headers.get("range") or ""
+    match = re.match(r"bytes=(\d*)-(\d*)$", rng.strip())
+    status_code = 200
+    if match and (match.group(1) or match.group(2)):
+        if match.group(1):
+            start = int(match.group(1))
+            end = min(int(match.group(2)), size - 1) if match.group(2) else size - 1
+        else:
+            start = max(0, size - int(match.group(2)))
+        if start > end or start >= size:
+            return Response(status_code=416, headers={"Content-Range": f"bytes */{size}"})
+        status_code = 206
+
+    def _iter(path=v["path"], a=start, b=end):
+        with open(path, "rb") as fh:
+            fh.seek(a)
+            left = b - a + 1
+            while left > 0:
+                chunk = fh.read(min(1024 * 1024, left))
+                if not chunk:
+                    break
+                left -= len(chunk)
+                yield chunk
+
+    headers = {"Accept-Ranges": "bytes", "Content-Length": str(end - start + 1), "Cache-Control": "private, max-age=3600"}
+    if status_code == 206:
+        headers["Content-Range"] = f"bytes {start}-{end}/{size}"
+    return StreamingResponse(_iter(), status_code=status_code, media_type=v["mime"], headers=headers)
 
 
 class ChatHiddenBody(BaseModel):

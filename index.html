@@ -50,7 +50,7 @@ window.addEventListener('error', function(e){
 <script src="/static/snake-pro-badge.js?v=202610212130"></script>
 <script src="/static/metaverse.js?v=202610220400" onerror="if(!window.__snakeBootAck)window.__snakeBootBroken=1"></script>
 <script src="/static/snake-notify-sound.js?v=202611032100"></script>
-<script src="/static/doganiero-chat.js?v=202611111830" onerror="if(!window.__snakeBootAck)window.__snakeBootBroken=1"></script>
+<script src="/static/doganiero-chat.js?v=202612161600" onerror="if(!window.__snakeBootAck)window.__snakeBootBroken=1"></script>
 <script src="/static/doganiero-desk.js?v=202610180120" onerror="if(!window.__snakeBootAck)window.__snakeBootBroken=1"></script>
 <script src="/static/desktop-extras.js?v=202610212130" onerror="if(!window.__snakeBootAck)window.__snakeBootBroken=1"></script>
 <script src="/static/snake-vr.js?v=202607112100" onerror="if(!window.__snakeBootAck)window.__snakeBootBroken=1"></script>
@@ -58,11 +58,17 @@ window.addEventListener('error', function(e){
 <script>/* Novedades por versión (Ajustes › Acerca de). En cada actualización: cambia SNAKE_OS_VERSION y AÑADE una entrada al principio. */
 window.SNAKE_OS_CHANGES=[
  {v:'2026.33',es:[
+  'Doganiero Chat: grupos como en WhatsApp. Con Nuevo grupo eliges contactos que ya tienes, todos ven los mismos mensajes (texto, fotos, vídeos, audios y notas de voz) con el nombre de quien escribe. El admin puede añadir y quitar; cualquiera puede salir',
+  'Doganiero Chat: ya puedes enviar archivos de audio (mp3, wav o cualquier otro) con el botón Audio, y también soltándolos en la conversación',
+  'Mensajes de voz como en WhatsApp: mantén pulsado el micrófono y suelta para enviar, desliza a la izquierda para cancelar, o da un toque corto y pulsa Enviar. Se reproducen con una barra de progreso',
   'Doga Tag VR: caminar ya no cuesta — con el joystick izquierdo andas hacia donde miras y, con el joystick a tope, corres a 12 m/s; los brazos siguen sirviendo para trepar, empujar y salir disparado',
   'En el ordenador se anda mucho más rápido de serie (unos 8 m/s) y con Shift se corre (12,5 m/s), con aceleración más viva para arrancar y frenar al momento',
   'Los empujones y lanzamientos en VR llegan más lejos: al soltar las manos el impulso es mayor y en el aire casi no se frena, y con Salto Snake 🐍 o Turbo Doga ⚡ aún más',
   'Suenan los pasos de nudillos al andar con el joystick y la tarjeta de inicio explica los controles nuevos'
  ],en:[
+  'Doganiero Chat: WhatsApp-style groups. New group lets you pick contacts you already have; everyone sees the same messages (text, photos, videos, audio files and voice notes) with the sender’s name. The admin can add and remove people; anyone can leave',
+  'Doganiero Chat: you can send audio files (mp3, wav or any other) with the Audio button, and also by dropping them on the conversation',
+  'Voice messages like WhatsApp: hold the microphone and release to send, slide left to cancel, or tap once and press Send. They play back with a progress bar',
   'Doga Tag VR: walking is no longer a struggle — the left stick walks you where you look and, pushed all the way, runs at 12 m/s; your arms still climb, push and fling you around',
   'On desktop you walk much faster by default (about 8 m/s) and Shift sprints (12.5 m/s), with snappier acceleration so you start and stop right away',
   'Pushes and flings in VR go further: releasing your hands gives more impulse and there is almost no air drag, and even more with Salto Snake 🐍 or Turbo Doga ⚡',
@@ -1549,11 +1555,46 @@ window.SNAKE_OS_CHANGES=[
   .dc-head-actions{ display:flex; gap:6px; flex:0 0 auto; flex-wrap:wrap; justify-content:flex-end; }
   .dc-call-btn.video{ background:linear-gradient(135deg,#6cb6ff,#2d6adf); color:#fff; }
   .dc-msg-photo{ display:block; max-width:min(280px, 72vw); max-height:320px; width:auto; height:auto; border-radius:10px; margin-top:4px; }
-  .dc-compose .dc-photo-btn{
+  .dc-compose .dc-photo-btn,
+  .dc-compose .dc-audio-btn,
+  .dc-compose .dc-mic-btn{
     min-width:64px !important; padding:10px 12px;
     background:rgba(255,255,255,0.16); color:#eafff0;
     border:1px solid rgba(255,255,255,0.35);
   }
+  .dc-compose .dc-audio-btn,
+  .dc-compose .dc-mic-btn{ min-width:52px !important; padding:10px 10px; }
+  .dc-compose.dc-recording .dc-input,
+  .dc-compose.dc-recording .dc-photo-btn,
+  .dc-compose.dc-recording .dc-audio-btn,
+  .dc-compose.dc-recording .dc-send{ display:none; }
+  .dc-compose.dc-recording .dc-mic-btn{ background:#ff4d5e; color:#fff; border-color:#ff4d5e; }
+  .dc-compose .dc-voice-rec{
+    display:none; flex:1 1 auto; align-items:center; gap:8px; min-width:0;
+  }
+  .dc-compose.dc-recording .dc-voice-rec{ display:flex; }
+  .dc-voice-dot{
+    width:10px; height:10px; border-radius:50%; background:#ff4d5e; flex:0 0 auto;
+    box-shadow:0 0 0 0 rgba(255,77,94,.7); animation:dcRec 1.1s ease-out infinite;
+  }
+  @keyframes dcRec{ 70%{ box-shadow:0 0 0 8px rgba(255,77,94,0); } 100%{ box-shadow:0 0 0 0 rgba(255,77,94,0); } }
+  .dc-voice-hint{ flex:1; min-width:0; opacity:.8; font-size:.75rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .dc-compose .dc-voice-rec button{ min-width:0 !important; padding:8px 10px !important; }
+  .dc-voice-rec.dc-voice-canceling .dc-voice-hint{ color:#ffb4bc; }
+  .dc-msg-audio{ display:block; width:min(280px, 72vw); margin-top:4px; }
+  .dc-voice{ display:flex; align-items:center; gap:8px; min-width:180px; max-width:min(280px, 72vw); margin-top:4px; }
+  .dc-voice audio{ display:none; }
+  .dc-voice-play{
+    width:36px !important; height:36px !important; min-width:36px !important; margin:0 !important; padding:0 !important;
+    border-radius:50% !important; border:0 !important; background:#34d17a !important; color:#053018 !important;
+    font-weight:800; cursor:pointer; box-shadow:none !important;
+  }
+  .dc-voice-track{ flex:1; height:6px; border-radius:999px; background:rgba(255,255,255,.28); position:relative; cursor:pointer; }
+  .dc-voice-bar{ position:absolute; left:0; top:0; bottom:0; width:0; border-radius:999px; background:#34d17a; }
+  .dc-voice-time{ font-size:.72rem; font-variant-numeric:tabular-nums; opacity:.85; min-width:2.6em; }
+  body.phone-mode .dc-compose .dc-audio-btn,
+  body.phone-mode .dc-compose .dc-mic-btn{ min-width:44px !important; padding:8px; }
+  body.theme-light .dc-voice-track, body.light .dc-voice-track{ background:rgba(0,0,0,.15); }
   .dc-video-stage{
     position:fixed; right:16px; bottom:92px; z-index:11950;
     width:min(360px, calc(100vw - 24px)); aspect-ratio:4/3;

@@ -123,7 +123,7 @@ assert.ok(html.indexOf("{v:'2026.22'") < html.indexOf("{v:'2026.19'"));
   if (html.indexOf('/static/' + f + '?v=202611062200') < 0) fail('falta ?v= en ' + f);
 });
 assert.ok(html.indexOf('snake-2616.js?v=202611062200') >= 0);
-assert.ok(html.indexOf('doganiero-chat.js?v=202611111830') >= 0, 'el chat de llamadas lleva su propio ?v=');
+assert.ok(html.indexOf('doganiero-chat.js?v=202612161600') >= 0, 'el chat de llamadas lleva su propio ?v=');
 ok('versión 2026.22 y ?v= por fichero');
 
 if (process.exitCode) process.exit(process.exitCode);
