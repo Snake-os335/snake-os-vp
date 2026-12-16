@@ -3934,6 +3934,7 @@ function handleRealtimePayload(msg) {
     var groupDraft = false;
     var groupPickSig = '';
     var ginfoOpen = false;
+    var groupAddSig = '';
     var peer = null;
     var mode = 'users';
     var filter = '';
@@ -4702,6 +4703,8 @@ function handleRealtimePayload(msg) {
           outgoingReqs = (reqs && reqs.outgoing) || [];
         } catch (eReq) {}
         if (mode === 'users') renderList();
+        var addSig = users.map(function (u) { return String(u && u.email || ''); }).join('\n');
+        if (ginfoOpen && peer && peer.group && addSig !== groupAddSig) paintGroupInfo();
       } catch (e) {
         if (!groupDraft) listEl.innerHTML = '<div class="dc-empty">Error al cargar perfiles</div>';
       }
@@ -5056,13 +5059,23 @@ function handleRealtimePayload(msg) {
         '<div class="dc-head-row"><div class="dc-head-who">' +
           '<div class="dc-head-name-row"><button type="button" class="dc-back" data-dc="back" title="Volver a la lista" aria-label="Volver a la lista">←</button><span class="dc-head-av">👥</span><span>' + esc(peer.name || 'Grupo') + '</span></div>' +
           '<span class="dc-head-email">' + esc(memberLine()) + (peer.role === 'admin' ? ' · admin' : '') + '</span></div>' +
-          '<div class="dc-head-actions"><button type="button" class="dc-call-btn" data-dc="ginfo">Info</button></div></div>';
+          '<div class="dc-head-actions">' +
+            (peer.role === 'admin' ? '<button type="button" class="dc-call-btn" data-dc="gadd">Añadir</button>' : '') +
+            '<button type="button" class="dc-call-btn" data-dc="ginfo">Info</button></div></div>';
+      var addBtn = headEl.querySelector('[data-dc="gadd"]');
+      if (addBtn) addBtn.addEventListener('click', function () {
+        ginfoOpen = true;
+        paintGroupInfo();
+        if (!users.length) loadUsers();
+        var box = container.querySelector('[data-dc="gaddbox"]');
+        if (box && box.scrollIntoView) box.scrollIntoView({ block: 'nearest' });
+      });
       var infoBtn = headEl.querySelector('[data-dc="ginfo"]');
       if (infoBtn) infoBtn.addEventListener('click', function () { ginfoOpen = !ginfoOpen; paintGroupInfo(); });
     }
     function paintGroupInfo() {
       var old = container.querySelector('[data-dc="gpanel"]');
-      if (!ginfoOpen || !peer || !peer.group) { if (old) old.remove(); return; }
+      if (!ginfoOpen || !peer || !peer.group) { groupAddSig = ''; if (old) old.remove(); return; }
       ensureGroupCss();
       if (!old) {
         old = document.createElement('div');
@@ -5124,45 +5137,66 @@ function handleRealtimePayload(msg) {
       if (admin) {
         var add = document.createElement('div');
         add.className = 'dc-group-pick';
+        add.setAttribute('data-dc', 'gaddbox');
         var inGroup = {};
         (peer.memberList || []).forEach(function (m) { inGroup[String(m.email || '').toLowerCase()] = true; });
-        var candidates = users.filter(function (u) { return !inGroup[String(u.email || '').toLowerCase()]; });
+        var candidates = users.filter(function (u) { return u && !inGroup[String(u.email || '').toLowerCase()]; });
+        var hint = document.createElement('div');
+        hint.innerHTML = '<b>Añadir miembros</b>';
+        add.appendChild(hint);
+        var err = document.createElement('p');
+        err.className = 'dc-group-hint dc-group-err';
+        err.hidden = true;
+        err.setAttribute('data-dc', 'gadderr');
+        if (!candidates.length) {
+          var empty = document.createElement('div');
+          empty.className = 'dc-group-hint';
+          empty.textContent = users.length ? 'Todos tus contactos ya están en el grupo.' : 'Todavía no tienes contactos para añadir.';
+          add.appendChild(empty);
+          if (!users.length && !loadUsers.busy) { loadUsers.busy = true; loadUsers().then(function () { loadUsers.busy = false; }, function () { loadUsers.busy = false; }); }
+        }
+        candidates.forEach(function (u) {
+          var email = String(u.email || '').trim();
+          if (!email) return;
+          var lab = document.createElement('label');
+          var input = document.createElement('input');
+          input.type = 'checkbox';
+          input.value = email;
+          var span = document.createElement('span');
+          span.textContent = u.name || email;
+          lab.appendChild(input);
+          lab.appendChild(span);
+          add.appendChild(lab);
+        });
         if (candidates.length) {
-          var hint = document.createElement('div');
-          hint.textContent = 'Añadir contactos';
-          add.appendChild(hint);
-          candidates.forEach(function (u) {
-            var email = String(u.email || '').trim();
-            if (!email) return;
-            var lab = document.createElement('label');
-            var input = document.createElement('input');
-            input.type = 'checkbox';
-            input.value = email;
-            var span = document.createElement('span');
-            span.textContent = u.name || email;
-            lab.appendChild(input);
-            lab.appendChild(span);
-            add.appendChild(lab);
-          });
           var go = document.createElement('button');
           go.type = 'button';
-          go.textContent = 'Añadir';
+          go.textContent = 'Añadir miembros';
           go.addEventListener('click', async function () {
             if (!peer) return;
             var emails = [];
-            var boxes = add.querySelectorAll('input:checked');
-            for (var i = 0; i < boxes.length; i++) emails.push(boxes[i].value);
-            if (!emails.length) { alert('Elige al menos un contacto'); return; }
+            var boxes = add.querySelectorAll('input[type="checkbox"]:checked');
+            for (var i = 0; i < boxes.length; i++) if (boxes[i].value) emails.push(boxes[i].value);
+            err.hidden = true;
+            err.textContent = '';
+            if (!emails.length) { err.hidden = false; err.textContent = 'Elige al menos un contacto'; return; }
+            go.disabled = true;
             try {
               takeNotice(await apiFn()('/api/chat/groups/' + peer.id + '/members', { method: 'POST', body: { members: emails } }));
               await refreshOpenGroup();
               await loadThreads();
-            } catch (err) { alert((err && err.message) || 'No se pudo añadir'); }
+            } catch (eAdd) {
+              err.hidden = false;
+              err.textContent = (eAdd && eAdd.message) || 'No se pudo añadir';
+              go.disabled = false;
+            }
           });
           add.appendChild(go);
         }
+        add.appendChild(err);
         old.appendChild(add);
       }
+      groupAddSig = users.map(function (u) { return String(u && u.email || ''); }).join('\n');
       var leave = document.createElement('button');
       leave.type = 'button';
       leave.textContent = 'Salir del grupo';
