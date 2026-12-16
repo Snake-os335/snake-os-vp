@@ -103,7 +103,7 @@ assert.ok(html.indexOf("{v:'2026.22'") >= 0, 'entrada de novedades 2026.22');
 assert.ok(html.indexOf("{v:'2026.22'") < html.indexOf("{v:'2026.20'"), 'la entrada 2026.22 va primera');
 assert.ok(html.indexOf('jungla viva') >= 0, 'las novedades cuentan la jungla');
 assert.ok(html.indexOf('serpiente tótem') >= 0, 'las novedades cuentan el tótem');
-assert.ok(html.indexOf('/static/snake-vr.js?v=202607112100') >= 0, '?v= nuevo de snake-vr.js (sin caché vieja)');
+assert.ok(html.indexOf('/static/snake-vr.js?v=202612161700') >= 0, '?v= nuevo de snake-vr.js (sin caché vieja)');
 assert.ok(html.indexOf("'snake-vr': { title:'Snake VR'") >= 0, 'la app sigue registrada');
 ok('index.html en 2026.22 con la jungla y el tótem en las novedades');
 

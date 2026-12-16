@@ -1709,7 +1709,22 @@
     setInterval(tickClockMadrid, 1000);
   }
 
+  function hideWallpaperGridAndMr() {
+    var css = document.getElementById('snk-no-wp-grid');
+    if (!css) {
+      css = document.createElement('style');
+      css.id = 'snk-no-wp-grid';
+      css.textContent = '#tbWpBtn,#wpPanel,#wpWallpapers,#snk-mr-btn{display:none!important}';
+      document.head.appendChild(css);
+    }
+    ['tbWpBtn', 'wpPanel', 'snk-mr-btn'].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el && el.parentNode) el.parentNode.removeChild(el);
+    });
+  }
+
   function initDesktopExtras() {
+    hideWallpaperGridAndMr();
     applyTheme(desktopPrefs.theme);
     syncWallpaperForProfile();
     syncQsForProfile();
@@ -1724,7 +1739,7 @@
     var qsBtn = document.getElementById('tbQsBtn');
     if (searchBtn) searchBtn.addEventListener('click', function () { toggleAppLauncher(); });
     if (shotBtn) shotBtn.addEventListener('click', function () { takeDesktopScreenshot(); });
-    if (wpBtn) wpBtn.addEventListener('click', function (e) { e.stopPropagation(); if (window.snkOsxWallpaperLocked && window.snkOsxWallpaperLocked()) return; toggleWpPanel(); });
+    if (wpBtn && document.getElementById('wpPanel')) wpBtn.addEventListener('click', function (e) { e.stopPropagation(); if (window.snkOsxWallpaperLocked && window.snkOsxWallpaperLocked()) return; toggleWpPanel(); });
     if (qsBtn) qsBtn.addEventListener('click', function (e) { e.stopPropagation(); toggleQsPanel(); });
 
     var clock = document.getElementById('clock');

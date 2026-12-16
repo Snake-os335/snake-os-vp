@@ -3103,34 +3103,10 @@
   }
 
   /* ---------------------------------------------------------------- UI 2D */
-  /* Botón flotante «🐍 MR». Está SIEMPRE en Snake OS (escritorio incluido):
-     para abrir la mascota no hace falta entrar en Snake VR. Dentro de Snake VR
-     se queda igual que siempre (abajo a la derecha); en el escritorio sube un
-     poco para no tapar el dock. Se oculta mientras la mascota está abierta. */
+  /* El botón alargado «🐍 MR» del escritorio ya no se pinta. La mascota sigue
+     en la app «Mascota MR». */
   function mountBtn() {
-    if (S.btn || !document.body) return;
-    var b = makeEl('button', css({
-      position: 'fixed', right: '18px', bottom: '18px', zIndex: 2147483000,
-      padding: '10px 16px', borderRadius: '12px', cursor: 'pointer',
-      background: 'linear-gradient(180deg,#123a24,#0b2a1a)',
-      color: '#8ff7b6', border: '1px solid #2f8f5a',
-      font: '600 14px/1 system-ui,system-ui,sans-serif',
-      boxShadow: '0 6px 20px rgba(0,0,0,.45)', display: 'none'
-    }), '🐍 MR');
-    b.id = 'snk-mr-btn';
-    b.title = 'Mascota de realidad mixta: una serpiente en tu habitación';
-    b.onclick = function () { open(); };
-    document.body.appendChild(b);
-    S.btn = b;
-    setInterval(function () {
-      /* Sólo donde hay WebXR (Quest y visores); en un PC sin visor no aparece. */
-      var xr = !!(navigator && navigator.xr && navigator.xr.requestSession);
-      var on = xr && !S.open && !document.hidden;
-      var inVr = !!document.getElementById('snk-vr-root');
-      var bottom = inVr ? '18px' : '88px';
-      if (b.style.bottom !== bottom) b.style.bottom = bottom;
-      if (b.style.display !== (on ? 'block' : 'none')) b.style.display = on ? 'block' : 'none';
-    }, 1200);
+    return;
   }
 
   function overlay(html) {
@@ -4559,9 +4535,7 @@
       'background:#12301f;color:#8ff7b6;border:1px solid #2f8f5a;font:700 13px/1 system-ui,sans-serif">' +
       '🏠 Habitación</button>' +
       '</div>' +
-      '<div id="snk-mr-st" style="opacity:.75;margin-top:10px;font-size:13px"></div>' +
-      '<div style="opacity:.55;margin-top:10px;font-size:12px">También está el botón «🐍 MR» del ' +
-      'escritorio, abajo a la derecha.</div>';
+      '<div id="snk-mr-st" style="opacity:.75;margin-top:10px;font-size:13px"></div>';
     body.appendChild(wrap);
     var go = wrap.querySelector('#snk-mr-go');
     var stEl = wrap.querySelector('#snk-mr-st');

@@ -163,12 +163,11 @@ ok(!!go && typeof go.onclick === 'function', 'el botón abre la mascota (tiene o
 ok(!!stTxt && /Pulsa el botón/.test(stTxt.textContent), 'explica qué pasa al pulsar: ' + (stTxt && stTxt.textContent));
 ok(typeof cleanup === 'function', 'devuelve la limpieza del refresco de estado');
 
-/* El botón flotante «🐍 MR» ya no depende de tener Snake VR abierto. */
-ok(found.code.indexOf("b.id = 'snk-mr-btn'") !== -1, 'el botón flotante se identifica (#snk-mr-btn)');
+/* El botón flotante «🐍 MR» ya no se pinta: se estiraba a lo ancho del escritorio. */
+ok(found.code.indexOf("b.id = 'snk-mr-btn'") === -1, 'no se crea el botón flotante MR');
 const mountSrc = found.code.slice(found.code.indexOf('function mountBtn'));
 const mountBody = mountSrc.slice(0, mountSrc.indexOf('\n  }\n'));
-ok(mountBody.indexOf('snk-vr-root') !== -1 && !/var on = !!document\.getElementById\('snk-vr-root'\)/.test(mountBody),
-  'el botón flotante se ve en todo Snake OS (no sólo con Snake VR abierto)');
+ok(mountBody.indexOf('document.body.appendChild') === -1, 'mountBtn no añade el botón alargado');
 
 /* index.html registra la app para el escritorio. */
 const idxHtml = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');

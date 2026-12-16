@@ -92,7 +92,7 @@ assert.ok(vr.indexOf('todo va igual que en el ordenador') >= 0, 'la barra de ayu
 assert.ok(html.indexOf("window.SNAKE_OS_VERSION='2026.33'") >= 0, 'versión 2026.22');
 assert.ok(html.indexOf("{v:'2026.22'") >= 0, 'entrada de novedades 2026.22');
 assert.ok(html.indexOf("{v:'2026.22'") < html.indexOf("{v:'2026.21'"), 'la entrada 2026.22 va primera');
-assert.ok(html.indexOf('/static/snake-vr.js?v=202607112100') >= 0, '?v= nuevo de snake-vr.js');
+assert.ok(html.indexOf('/static/snake-vr.js?v=202612161700') >= 0, '?v= nuevo de snake-vr.js');
 ok('index.html en 2026.22 con las novedades del escritorio real en VR');
 
 /* 7) README al día */
