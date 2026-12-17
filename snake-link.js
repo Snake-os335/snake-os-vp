@@ -117,6 +117,7 @@
     var keys = { left: false, right: false };
     var steerTo = null;
     var drawing = false;
+    var drawId = '';
     var paintSnake = false;
     var inkColor = PAL[0];
     var bursts = [];
@@ -351,7 +352,7 @@
       }
       if (msg.t === 'mode') { setMode(msg.mode, true); return; }
       if (msg.t === 'ink') { addInk(msg, true); return; }
-      if (msg.t === 'wipe') { strokes = []; return; }
+      if (msg.t === 'wipe') { clearDrawing(); return; }
       if (msg.t === 'parcel') { adoptParcel(msg); paintDock(); return; }
       if (msg.t === 'spit') {
         if (parcel && parcel.id === msg.id) {
@@ -413,11 +414,22 @@
       connect(code);
     }
 
+    function clearDrawing() {
+      strokes = [];
+      drawing = false;
+      drawId = '';
+    }
+
     function setMode(next, fromNet) {
       if (next !== 'carry' && next !== 'draw' && next !== 'duel') return;
+      var changed = mode !== next;
       mode = next;
+      if (changed) clearDrawing();
       if (mode === 'duel') resetDuel(true);
-      if (!fromNet) send({ t: 'mode', mode: mode });
+      if (!fromNet) {
+        send({ t: 'mode', mode: mode });
+        if (changed) send({ t: 'wipe' });
+      }
       paintModes();
       paintDock();
     }
@@ -663,6 +675,14 @@
       paintDock();
     }
 
+    function inkXY(x, y) {
+      var lx = +x;
+      if (lx >= 1) lx -= 1;
+      if (lx < 0) lx = 0;
+      if (lx > 1) lx = 1;
+      return [lx * cv.width, (+y) * cv.height];
+    }
+
     function drawStroke(stroke) {
       if (!stroke.pts || stroke.pts.length < 2) return;
       ctx.strokeStyle = stroke.color || '#fff';
@@ -671,11 +691,19 @@
       ctx.lineJoin = 'round';
       ctx.globalAlpha = 0.9;
       ctx.beginPath();
-      var p0 = W(stroke.pts[0].x, stroke.pts[0].y);
-      ctx.moveTo(p0[0], p0[1]);
-      for (var i = 1; i < stroke.pts.length; i++) {
-        var p = W(stroke.pts[i].x, stroke.pts[i].y);
-        ctx.lineTo(p[0], p[1]);
+      var prev = null;
+      var started = false;
+      for (var i = 0; i < stroke.pts.length; i++) {
+        var p = inkXY(stroke.pts[i].x, stroke.pts[i].y);
+        if (!started) {
+          ctx.moveTo(p[0], p[1]);
+          started = true;
+        } else if (Math.abs(p[0] - prev[0]) > cv.width * 0.45) {
+          ctx.moveTo(p[0], p[1]);
+        } else {
+          ctx.lineTo(p[0], p[1]);
+        }
+        prev = p;
       }
       ctx.stroke();
       ctx.globalAlpha = 1;
@@ -882,7 +910,7 @@
       else if (act === 'swallow') swallowNoteOrFile();
       else if (act === 'spit') spit();
       else if (act === 'save') saveParcel();
-      else if (act === 'wipe') { strokes = []; send({ t: 'wipe' }); }
+      else if (act === 'wipe') { clearDrawing(); send({ t: 'wipe' }); }
       else if (act === 'paint-snake') { paintSnake = !paintSnake; if (!paintSnake) endSnakeInk(); paintDock(); }
       else if (act === 'color') { inkColor = b.getAttribute('data-color') || inkColor; endSnakeInk(); paintDock(); }
       else if (act === 'again') resetDuel(false);
@@ -928,18 +956,19 @@
       var world = worldFromEvent(e);
       if (mode === 'draw') {
         drawing = true;
-        var id = 'd' + link.side + '-' + (++strokeSeq);
-        var stroke = { id: id, color: inkColor, pts: [{ x: world.x, y: world.y }] };
+        drawId = 'd' + link.side + '-' + (++strokeSeq);
+        var stroke = { id: drawId, color: inkColor, pts: [{ x: world.x, y: world.y }] };
         strokes.push(stroke);
-        send({ t: 'ink', id: id, color: inkColor, x: round4(world.x), y: round4(world.y), start: true });
+        send({ t: 'ink', id: drawId, color: inkColor, x: round4(world.x), y: round4(world.y), start: true });
       } else {
         steerTo = Math.atan2(world.y - headPos().y, world.x - headPos().x);
       }
     }
     function onPointerMove(e) {
       var world = worldFromEvent(e);
-      if (mode === 'draw' && drawing) {
-        var cur = strokes[strokes.length - 1];
+      if (mode === 'draw' && drawing && drawId) {
+        var cur = null;
+        for (var si = 0; si < strokes.length; si++) if (strokes[si].id === drawId) cur = strokes[si];
         if (!cur) return;
         var prevInk = cur.pts[cur.pts.length - 1];
         if (prevInk && Math.hypot(world.x - prevInk.x, world.y - prevInk.y) < 0.008) return;
@@ -949,7 +978,7 @@
         steerTo = Math.atan2(world.y - headPos().y, world.x - headPos().x);
       }
     }
-    function onPointerUp() { drawing = false; steerTo = null; }
+    function onPointerUp() { drawing = false; drawId = ''; steerTo = null; }
 
     function onDrop(e) {
       e.preventDefault();
