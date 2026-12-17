@@ -1,10 +1,6 @@
 """Snake Link — una serpiente entre dos escritorios.
 
-Hasta el 21 de diciembre de 2026 a las 00:00 (hora de España) las rutas de
-juego responden 403. La ventana solo puede explicar cómo funciona.
-
-A partir de esa fecha:
-  GET  /api/snake-link/status     dice si ya está abierto y la hora del servidor
+  GET  /api/snake-link/status     dice que está abierto y la hora del servidor
   POST /api/snake-link/room       crea un código de 4 letras (hace falta sesión)
   WS   /api/snake-link/ws?code=   une a la sala (máximo 2) y reenvía
 
@@ -33,16 +29,11 @@ except Exception:  # pragma: no cover - el nombre es un detalle, no la sala
             return "Alguien"
 
 
-# Lunes 21 de diciembre de 2026, medianoche en España (CET, UTC+1).
-UNLOCK = datetime(2026, 12, 21, 0, 0, tzinfo=ZoneInfo("Europe/Madrid"))
-OPENS_ISO = "2026-12-21T00:00:00+01:00"
-
 _ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 _CODE_LEN = 4
 _MAX_MSG = 900_000
 _ROOM_TTL = 2 * 60 * 60
 _MAX_ROOMS = 200
-_LOCKED = "Snake Link se abre el 21 de diciembre de 2026"
 # El cliente no puede hacerse pasar por el servidor.
 _RESERVED = {"welcome", "peer", "bye", "error"}
 
@@ -63,15 +54,6 @@ class _Room:
 
 
 _rooms: dict[str, _Room] = {}
-
-
-def _open() -> bool:
-    return datetime.now(ZoneInfo("Europe/Madrid")) >= UNLOCK
-
-
-def _require_open() -> None:
-    if not _open():
-        raise HTTPException(status_code=403, detail=_LOCKED)
 
 
 def _require_user(request: Request) -> Any:
@@ -127,11 +109,10 @@ def build_router() -> APIRouter:
     @router.get("/api/snake-link/status")
     def snake_link_status() -> dict[str, Any]:
         now = datetime.now(ZoneInfo("Europe/Madrid"))
-        return {"open": now >= UNLOCK, "opens": OPENS_ISO, "now": now.isoformat()}
+        return {"open": True, "now": now.isoformat()}
 
     @router.post("/api/snake-link/room")
     def snake_link_room(request: Request) -> dict[str, str]:
-        _require_open()
         _require_user(request)
         code = _new_code()
         _rooms[code] = _Room(code)
@@ -146,9 +127,7 @@ def build_router() -> APIRouter:
         err = ""
         member: _Member | None = None
         room: _Room | None = None
-        if not _open():
-            err = _LOCKED
-        elif not user:
+        if not user:
             err = "No autenticado"
         elif len(norm) != _CODE_LEN:
             err = "Ese código no existe"

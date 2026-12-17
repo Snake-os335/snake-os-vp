@@ -1,10 +1,7 @@
 /* Snake Link — una serpiente que vive en dos escritorios a la vez.
-   Hasta el 21 de diciembre de 2026 a las 00:00 (hora de España) la ventana
-   solo explica cómo funciona. Ese día se abre sola: Llevar, Dibujar y Duelo. */
+   Llevar, Dibujar y Duelo. Se abre con un código de cuatro letras. */
 (function () {
   var ICON = '/static/assets/snake-link-icon.png?v=202612162310';
-  var OPENS = '2026-12-21T00:00:00+01:00';
-  var OPENS_MS = Date.parse(OPENS);
   var PAL = ['#ff4d6a', '#3ec1ff', '#ffd23a', '#ff8a3d', '#c86bff', '#7CFF6B', '#ffffff', '#ff7ad9'];
   var MAX_FILE = 500 * 1024;
 
@@ -68,90 +65,10 @@
 
   function render(body) {
     injectCss();
-    var dead = false;
-    var timer = 0;
-    var app = null;
-
-    function stopTimer() { if (timer) { clearInterval(timer); timer = 0; } }
-
-    function showLoading() {
-      body.innerHTML = '<div class="sl-root sl-locked"><div class="sl-explain"><p>Abriendo Snake Link…</p></div></div>';
-    }
-
-    function showExplainer(status) {
-      stopTimer();
-      if (app) { try { app.destroy(); } catch (e) {} app = null; }
-      var skew = 0;
-      if (status && status.now) {
-        var serverNow = Date.parse(status.now);
-        if (!isNaN(serverNow)) skew = serverNow - Date.now();
-      }
-      body.innerHTML =
-        '<div class="sl-root sl-locked"><div class="sl-explain">' +
-        '<img src="' + ICON + '" alt="Snake Link">' +
-        '<h2>Snake Link</h2>' +
-        '<p class="sl-when">Se abre el 21 de diciembre de 2026</p>' +
-        '<p class="sl-count" data-sl="count"></p>' +
-        '<p class="sl-lead">Una serpiente que sale de tu pantalla y entra en la de otra persona. Hasta ese día no se puede enlazar ni jugar.</p>' +
-        '<div class="sl-cards">' +
-        '<section><h3>Llevar</h3><p>Arrastra un archivo, una nota, una foto o un audio encima de la serpiente. Se lo traga, cruza el borde y lo escupe en el otro escritorio.</p></section>' +
-        '<section><h3>Dibujar</h3><p>Cada persona pinta en su extremo. El trazo sigue a la serpiente, así que una línea puede empezar aquí y terminar en la otra pantalla.</p></section>' +
-        '<section><h3>Duelo</h3><p>Dos cabezas y un solo cuerpo. Quien llega antes al borde del otro gana.</p></section>' +
-        '</div>' +
-        '<p class="sl-until">El 21, a las 00:00 (hora de España), una persona crea un código de cuatro letras y la otra lo escribe. La serpiente cruza de un escritorio al otro. Se abre sola.</p>' +
-        '</div></div>';
-      var countEl = body.querySelector('[data-sl="count"]');
-      function tick() {
-        if (dead) return;
-        var left = OPENS_MS - (Date.now() + skew);
-        if (countEl) countEl.textContent = left > 0 ? 'Faltan ' + formatLeft(left) : 'Ya es la hora. Abriendo…';
-        if (left <= 0) {
-          stopTimer();
-          decide();
-        }
-      }
-      tick();
-      timer = setInterval(tick, 1000);
-    }
-
-    function decide() {
-      fetch('/api/snake-link/status', { credentials: 'same-origin' }).then(function (res) {
-        return res.json();
-      }).then(function (status) {
-        if (dead) return;
-        if (status && status.open === true) showApp();
-        else showExplainer(status || { opens: OPENS });
-      }).catch(function () {
-        if (dead) return;
-        if (Date.now() >= OPENS_MS) showApp();
-        else showExplainer({ opens: OPENS, now: new Date().toISOString() });
-      });
-    }
-
-    function showApp() {
-      stopTimer();
-      if (app) return;
-      app = mountApp(body);
-    }
-
-    showLoading();
-    decide();
+    var app = mountApp(body);
     return function () {
-      dead = true;
-      stopTimer();
       if (app) { try { app.destroy(); } catch (e) {} app = null; }
     };
-  }
-
-  function formatLeft(ms) {
-    var s = Math.max(0, Math.floor(ms / 1000));
-    var d = Math.floor(s / 86400);
-    var h = Math.floor((s % 86400) / 3600);
-    var m = Math.floor((s % 3600) / 60);
-    var sec = s % 60;
-    var clock = h + ' h ' + m + ' min ' + sec + ' s';
-    if (d <= 0) return clock;
-    return (d === 1 ? '1 día' : d + ' días') + ', ' + clock;
   }
 
   function mountApp(body) {
@@ -360,7 +277,6 @@
       if (!msg || typeof msg !== 'object') return;
       if (msg.t === 'error') {
         setStatus(String(msg.error || 'No se ha podido entrar'));
-        if (String(msg.error || '').indexOf('21 de diciembre') >= 0) return;
         return;
       }
       if (msg.t === 'welcome') {
@@ -483,7 +399,6 @@
       fetch('/api/snake-link/room', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: '{}' })
         .then(function (res) { return res.json().then(function (data) { return { ok: res.ok, status: res.status, data: data }; }); })
         .then(function (res) {
-          if (res.status === 403) { setStatus('Snake Link se abre el 21 de diciembre de 2026'); return; }
           if (!res.ok || !res.data || !res.data.code) { setStatus((res.data && (res.data.detail || res.data.error)) || 'No se ha podido crear el enlace'); return; }
           showCode(res.data.code);
           connect(res.data.code);
