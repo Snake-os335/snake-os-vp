@@ -1626,6 +1626,7 @@ function handleRealtimePayload(msg) {
     fallbackImg: null,
     videoTimer: null,
     videoMinimized: false,
+    peerCamOff: false,
     labelHidden: false,
     audioUnlock: null,
     _audioProbeTimer: null,
@@ -2674,6 +2675,11 @@ function handleRealtimePayload(msg) {
     }
     if (dcCall.phase !== 'active') return;
     if (from && dcCall.peer && String(from).toLowerCase() !== String(dcCall.peer.email || '').toLowerCase()) return;
+    if (signal.kind === 'cam') {
+      dcCall.peerCamOff = !!signal.off;
+      dcSyncVideoStage();
+      return;
+    }
     if (signal.kind === 'restart') {
       if (dcCall.role === 'caller') {
         var oldPc = dcCall.pc;
@@ -3222,9 +3228,18 @@ function handleRealtimePayload(msg) {
           dcSetVideoMinimized(false);
         }
       });
+      ensureDcCamOffCss();
+      var peerOff = document.createElement('div');
+      peerOff.className = 'dc-cam-off';
+      peerOff.setAttribute('aria-label', 'Cámara del contacto apagada');
+      var selfOff = document.createElement('div');
+      selfOff.className = 'dc-cam-off is-local';
+      selfOff.setAttribute('aria-label', 'Tu cámara está apagada');
       stage.appendChild(remote);
       stage.appendChild(img);
+      stage.appendChild(peerOff);
       stage.appendChild(local);
+      stage.appendChild(selfOff);
       stage.appendChild(note);
       stage.appendChild(toggle);
       var ctr = document.createElement('div');
@@ -3284,6 +3299,9 @@ function handleRealtimePayload(msg) {
         local.style.display = 'none';
       }
     }
+    var me = currentUser();
+    dcPaintCamOff(stage.querySelector('.dc-cam-off:not(.is-local)'), dcCall.phase === 'active' && dcCall.peerCamOff, dcCall.peer && dcCall.peer.avatar);
+    dcPaintCamOff(stage.querySelector('.dc-cam-off.is-local'), dcCamHidden(), me && me.avatar);
     try { dcVideoAdSync(stage); } catch (eAdSync) {}
   }
   function dcVideoAdSync(stage) {
@@ -3350,6 +3368,7 @@ function handleRealtimePayload(msg) {
     dcCall.screenTrack = null;
     dcCall.camSaved = null;
     if (scr) { try { scr.onended = null; scr.stop(); } catch (e0) {} }
+    dcSendCamState();
     if (cam && cam.readyState === 'live' && dcCall.phase !== 'idle') {
       cam.enabled = !dcCall.camOff;
       dcSwapLocalVideo(cam, true);
@@ -3364,8 +3383,42 @@ function handleRealtimePayload(msg) {
     dcCall.screenTrack = null;
     dcCall.camSaved = null;
     dcCall.camOff = false;
+    dcCall.peerCamOff = false;
     dcCall.flipping = false;
     dcCall.facing = 'user';
+  }
+  /** Cámara apagada de verdad (compartiendo pantalla se sigue viendo la pantalla). */
+  function dcCamHidden() {
+    return !!dcCall.camOff && !dcCall.screenTrack;
+  }
+  function dcSendCamState() {
+    if (dcCall.phase !== 'active' || !dcCall.callId || !dcIsVideo()) return;
+    dcSend({ type: 'voice_signal', callId: dcCall.callId, signal: { kind: 'cam', off: dcCamHidden() } });
+  }
+  function ensureDcCamOffCss() {
+    if (document.getElementById('dc-camoff-css-20261217')) return;
+    var st = document.createElement('style');
+    st.id = 'dc-camoff-css-20261217';
+    st.textContent = ".dc-video-stage .dc-cam-off{position:absolute;inset:0;z-index:1;display:none;align-items:center;justify-content:center;background:#000;}\n" +
+      ".dc-video-stage .dc-cam-off.on{display:flex;}\n" +
+      ".dc-video-stage .dc-cam-off .avatar-img{width:42%;max-width:150px;aspect-ratio:1;height:auto;object-fit:cover;border-radius:50%;}\n" +
+      ".dc-video-stage .dc-cam-off-av{display:flex;align-items:center;justify-content:center;width:100%;height:100%;font-size:4.2rem;line-height:1;}\n" +
+      ".dc-video-stage .dc-cam-off.is-local{inset:auto;right:8px;bottom:8px;width:96px;height:72px;z-index:2;border-radius:8px;border:1px solid rgba(255,255,255,0.45);}\n" +
+      ".dc-video-stage .dc-cam-off.is-local .dc-cam-off-av{font-size:1.9rem;}\n" +
+      ".dc-video-stage.is-minimized .dc-cam-off.is-local{right:5px;bottom:5px;width:52px;height:39px;border-radius:6px;}\n" +
+      ".dc-video-stage.is-minimized .dc-cam-off.is-local .dc-cam-off-av{font-size:1.1rem;}\n" +
+      ".dc-video-stage.is-minimized .dc-cam-off:not(.is-local) .dc-cam-off-av{font-size:2rem;}\n";
+    document.head.appendChild(st);
+  }
+  /** Fondo negro con la imagen de perfil (foto, GIF o emoji); solo se repinta si cambia el avatar para no reiniciar el GIF. */
+  function dcPaintCamOff(el, show, avatar) {
+    if (!el) return;
+    el.classList.toggle('on', !!show);
+    if (!show) return;
+    var av = String(avatar || '🐶');
+    if (el.getAttribute('data-av') === av) return;
+    el.setAttribute('data-av', av);
+    el.innerHTML = '<span class="dc-cam-off-av">' + avHtml(av) + '</span>';
   }
   function dcVideoNote(t) {
     dcCall.cameraNote = t || '';
@@ -3378,6 +3431,7 @@ function handleRealtimePayload(msg) {
       dcCall.camOff = !dcCall.camOff;
       var cam = dcCall.screenTrack ? dcCall.camSaved : dcLiveVideoTrack();
       if (cam) cam.enabled = !dcCall.camOff;
+      dcSendCamState();
       dcVideoNote(dcCall.camOff ? 'Cámara apagada' : '');
       return;
     }
@@ -3434,6 +3488,7 @@ function handleRealtimePayload(msg) {
         dcCall.screenTrack = t;
         t.onended = function () { if (dcCall.screenTrack === t) dcStopScreenShare(); };
         dcSwapLocalVideo(t, false);
+        dcSendCamState();
         dcVideoNote('Compartiendo pantalla');
       }).catch(function () {});
     }
@@ -3508,6 +3563,7 @@ function handleRealtimePayload(msg) {
         dcHideFallbackFrame();
         return;
       }
+      if (dcCamHidden()) return;
       var preview = dcCall.localPreview;
       if (!preview || !preview.videoWidth) return;
       var w = 320;
@@ -3738,6 +3794,7 @@ function handleRealtimePayload(msg) {
         dcBoardCallStart();
         dcBeginMedia();
         dcDogaEar();
+        if (dcCamHidden()) dcSendCamState();
       } else {
         try { dcResumeCallMedia(); } catch (eRes) {}
       }
